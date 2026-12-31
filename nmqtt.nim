@@ -710,7 +710,6 @@ proc work(ctx: MqttCtx) {.async.} =
         elif work.typ == Unsubscribe:
           if await ctx.sendWork(work):
             work.state = WorkSent
-            ctx.pubCallbacks.del(work.topic)
 
   ctx.inWork = false
 
@@ -1217,6 +1216,41 @@ proc runConnect(ctx: MqttCtx) {.async.} =
 
     await sleepAsync(1000)
 
+proc validatePublishTopic(topic: string) =
+  if topic.len == 0:
+    raise newException(ValueError, "Invalid publish topic. Topic cannot be empty.")
+
+  if topic.len > 65535:
+    raise newException(ValueError, "Invalid publish topic. Maximum allowed length is 65535 bytes.")
+
+  if {'+', '#'} in topic:
+    raise newException(ValueError, "Invalid publish topic. Topic must not contain MQTT wildcards ('+' or '#').")
+
+proc validateSubscribeTopic(topic: string) =
+  if topic.len == 0:
+    raise newException(ValueError, "Invalid subscribe topic: Topic cannot be empty.")
+
+  if topic.len > 65535:
+    raise newException(ValueError, "Invalid subscribe topic: Maximum allowed length is 65535 bytes.")
+
+  var i: int
+  for c in topic:
+    inc i
+
+    if c == '+':
+      if i > 1 and topic[i - 2] != '/':
+        raise newException(ValueError, "Invalid subscribe topic. '+' must occupy an entire level (preceded by '/').")
+
+      if i < topic.len and topic[i] != '/':
+        raise newException(ValueError, "Invalid subscribe topic. '+' must be followed by '/' or be at the end of the topic.")
+
+    if c == '#':
+      if i > 1 and topic[i - 2] != '/':
+        raise newException(ValueError, "Invalid subscribe topic. '#' must occupy an entire level (preceded by '/').")
+
+      if i < topic.len:
+        raise newException(ValueError, "Invalid subscribe topic. '#' must be the last character in the topic.")
+
 #
 # Public API
 #
@@ -1304,6 +1338,9 @@ proc publish*(ctx: MqttCtx, topic: string, message: string, qos: QoS = 0, retain
   ## .. code-block::nim
   ##    ctx.publish(topic = "nmqtt", message = "", qos = 0, retain = true)
   ##
+
+  validatePublishTopic(topic)
+
   let msgId = ctx.nextMsgId()
   ctx.workQueue[msgId] = Work(wk: PubWork, msgId: msgId, topic: topic, qos: qos, message: message, retain: retain, typ: Publish)
   await ctx.work()
@@ -1317,6 +1354,9 @@ proc subscribe*(ctx: MqttCtx, topic: string, qos: QoS | int, callback: PubCallba
   ## .. code-block::nim
   ##    proc callbackName(topic: string, message: string) =
   ##      echo "Topic: ", topic, ": ", message
+
+  validateSubscribeTopic(topic)
+
   let msgId = ctx.nextMsgId()
   ctx.workQueue[msgId] = Work(wk: SubWork, msgId: msgId, topic: topic, qos: QoS(qos), typ: Subscribe)
   let topicCb = if topic.startswith("$share"):
@@ -1331,11 +1371,17 @@ proc subscribe*(ctx: MqttCtx, topic: string, qos: QoS | int, callback: PubCallba
   else:
     topic
 
+  # TODO: subscriptionRef
+
   ctx.pubCallbacks[topic] = (templ: splitTopic(topicCb), cb: PubCallback(cb: callback, qos: QoS(qos)))
   result = ctx.work()
 
 proc unsubscribe*(ctx: MqttCtx, topic: string): Future[void] =
   ## Unsubscribe to a topic.
+
+  # TODO: handle sharename; handle subscribtionId
+
+  ctx.pubCallbacks.del(topic)
   let msgId = ctx.nextMsgId()
   ctx.workQueue[msgId] = Work(wk: SubWork, msgId: msgId, topic: topic, typ: Unsubscribe)
   result = ctx.work()

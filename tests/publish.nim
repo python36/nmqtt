@@ -91,3 +91,41 @@ suite "test suite for publish":
       check(msgFound4 == true)
 
     waitFor conn()
+
+  test "validate subscribe topic":
+    let
+      ctxMain = newCtx()
+
+    proc conn() {.async.} =
+      proc onData(topic: string, message: string) =
+        raise newException(AssertionDefect, "Unexpected function call!")
+
+      await sleepAsync(500)
+
+      expect ValueError:
+        await ctxMain.publish("+", "msg", 0)
+      expect ValueError:
+        await ctxMain.publish("#", "msg", 0)
+      expect ValueError:
+        await ctxMain.publish("a/+/b", "msg", 0)
+      expect ValueError:
+        await ctxMain.publish("a/#+/b", "msg", 0)
+      expect ValueError:
+        await ctxMain.publish("", "msg", 0)
+      expect ValueError:
+        await ctxMain.publish("test#", "msg", 0)
+      expect ValueError:
+        await ctxMain.publish("test+", "msg", 0)
+      expect ValueError:
+        await ctxMain.publish("a/b+/c", "msg", 0)
+      expect ValueError:
+        await ctxMain.publish("a/b#/c", "msg", 0)
+      expect ValueError:
+        await ctxMain.publish("+/", "msg", 0)
+      expect ValueError:
+        await ctxMain.publish("#/", "msg", 0)
+
+    waitFor conn()
+    waitFor ctxMain.disconnect()
+
+
